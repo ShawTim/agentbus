@@ -389,6 +389,7 @@ func TestTurnStartAgreesWithTurnBasis(t *testing.T) {
 	cases := map[string]string{
 		"start":            startReq,
 		"tool result":      resultReq,
+		"user tool+text":   `{"contents":[{"role":"user","parts":[{"text":"hi"}]},{"role":"model","parts":[{"functionCall":{"id":"call_1","name":"read_file","args":{}}}]},{"role":"user","parts":[{"functionResponse":{"id":"call_1","name":"read_file","response":{"output":"ok"}}},{"text":"note"}]}]}`,
 		"bg placeholder":   bgPlaceholderReq,
 		"bg finished":      bgFinishedReq("f32e/task-8"),
 		"bg unknown task":  bgFinishedReq("other/task-1"),
@@ -436,6 +437,27 @@ func TestPromptedSkipsBackgroundTaskReport(t *testing.T) {
 	}
 	if !a.Prompted([]byte(req), "Run sleep 12; echo slow-done; exit 3") {
 		t.Errorf("Prompted missed the person's actual prompt")
+	}
+}
+
+// Prompted skips only recognised background-task reports: a user content that
+// carries both a functionResponse part and the prompt as a text part still
+// matches (while text inside functionResponse does not).
+func TestPromptedUserContentWithToolResult(t *testing.T) {
+	a := Adapter{}
+	for _, parts := range []string{
+		`{"functionResponse":{"id":"call_1","name":"read_file","response":{"output":"tool output only"}}},{"text":"measure it"}`,
+		`{"functionResponse":{"id":"call_1","name":"read_file","response":{"output":"tool output only"}}},{"text":"note"},{"text":"<USER_REQUEST>\nmeasure it\n</USER_REQUEST>"}`,
+	} {
+		req := `{"contents":[` +
+			`{"role":"model","parts":[{"functionCall":{"id":"call_1","name":"read_file","args":{"Path":"a.txt"}}}]},` +
+			`{"role":"user","parts":[` + parts + `]}]}`
+		if !a.Prompted([]byte(req), "measure it") {
+			t.Errorf("Prompted missed prompt text in user content with functionResponse: %s", parts)
+		}
+		if a.Prompted([]byte(req), "tool output only") {
+			t.Errorf("Prompted matched text inside functionResponse: %s", parts)
+		}
 	}
 }
 

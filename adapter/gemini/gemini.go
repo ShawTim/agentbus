@@ -177,11 +177,14 @@ func text(parts []part) string {
 func turnStart(cs []content) (start int, done []event.Event) {
 	start = -1
 	last := len(cs) - 1
-	eachUser(cs, func(i int, _ content, block string, hs []header, pending map[string]string) {
-		if len(hs) == 0 {
+	eachUser(cs, func(i int, _ content, hasResults bool, block string, hs []header, pending map[string]string) {
+		switch {
+		case len(hs) > 0:
+			if i == last {
+				done = taskEvents(block, hs, pending)
+			}
+		case !hasResults:
 			start = i
-		} else if i == last {
-			done = taskEvents(block, hs, pending)
 		}
 	})
 	return start, done
@@ -219,17 +222,17 @@ func (Adapter) Line(b []byte) []byte {
 	return adapter.Canon(raw.System)
 }
 
-// Prompted: a user content carrying the person's words (not a tool result or
-// a background task's report) carries prompt as its text, thoughts left out,
-// whole or inside agy's <USER_REQUEST> tag (personsWords), as RequestEvents
-// reads the person's words, or as one text part.
+// Prompted: a user content that is not a background task's report carries
+// prompt as its text, thoughts left out, whole or inside agy's
+// <USER_REQUEST> tag (personsWords), as RequestEvents reads the person's
+// words, or as one text part.
 func (Adapter) Prompted(b []byte, prompt string) bool {
 	r, err := decodeRequest(b)
 	if err != nil {
 		return false
 	}
 	var texts []string
-	eachUser(r.body().Contents, func(_ int, c content, _ string, hs []header, _ map[string]string) {
+	eachUser(r.body().Contents, func(_ int, c content, _ bool, _ string, hs []header, _ map[string]string) {
 		if len(hs) > 0 {
 			return // background task output, not the person's words
 		}
@@ -415,13 +418,13 @@ func backgroundTask(fr *functionResult) string {
 
 // eachUser walks cs in order, tracking background tasks still running from
 // their placeholders until agy's report ends them, and calls visit for each
-// content of role user carrying no tool result. Only agy's own report counts:
-// a content that opens with agy's system-message line, and in its block a
+// content of role user. Only agy's own report counts: a content with no tool
+// results that opens with agy's system-message line, and in its block a
 // message whose sender is a pending task. The person's words open with
 // <USER_REQUEST>, so they start a turn even when they quote a report. A task
 // is pending only between its own placeholder and its own report, so a header
 // a later command prints for it ends nothing.
-func eachUser(cs []content, visit func(i int, c content, block string, hs []header, pending map[string]string)) {
+func eachUser(cs []content, visit func(i int, c content, hasResults bool, block string, hs []header, pending map[string]string)) {
 	pending := map[string]string{} // task id -> call id
 	for i, c := range cs {
 		res := results(c)
@@ -430,15 +433,15 @@ func eachUser(cs []content, visit func(i int, c content, block string, hs []head
 				pending[id] = fr.ID
 			}
 		}
-		if c.Role != "user" || len(res) > 0 {
+		if c.Role != "user" {
 			continue
 		}
 		var block string
 		var hs []header
-		if len(pending) > 0 {
+		if len(res) == 0 && len(pending) > 0 {
 			block, hs = reportHeaders(text(c.Parts), pending)
 		}
-		visit(i, c, block, hs, pending)
+		visit(i, c, len(res) > 0, block, hs, pending)
 		for _, h := range hs {
 			delete(pending, h.task)
 		}
